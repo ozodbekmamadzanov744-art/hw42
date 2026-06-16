@@ -5,33 +5,32 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.Writer;
 import java.net.Socket;
-import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Random;
 import java.util.Scanner;
-import java.util.function.Function;
 
 public class ClientConnection implements Runnable {
-    private final Socket socket;
+    private static final List<String> NAMES = List.of(
+            "Erdar", "Matvey", "Nina", "Ozodbek", "Dmitriy",
+            "Vera", "Olga", "Igor", "Egor", "Gul"
+    );
+    private static final List<ClientConnection> connections = new ArrayList<>();
 
-    private final Map<String, Function<String, String>> commands = new HashMap<>();
+    private final Socket socket;
+    private final String name;
+    private PrintWriter writer;
 
     public ClientConnection(Socket socket) {
         this.socket = socket;
-        initCommands();
+        this.name = generateName();
     }
 
-    private void initCommands() {
-        commands.put("date", msg -> LocalDate.now().toString());
-        commands.put("time", msg -> LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")));
-        commands.put("reverse", msg -> {
-            var text = msg.substring("reverse".length()).strip();
-            return new StringBuilder(text).reverse().toString();
-        });
-        commands.put("upper", msg -> msg.substring("upper".length()).strip().toUpperCase());
+    private static String generateName() {
+        var random = new Random();
+        var index = random.nextInt(NAMES.size());
+        return NAMES.get(index);
     }
 
     @Override
@@ -40,34 +39,46 @@ public class ClientConnection implements Runnable {
     }
 
     private void handle() {
-        System.out.printf("Подключен клиент: %s%n", socket);
+        System.out.printf("Подключен клиент: %s (%s)%n", name, socket);
 
         try (socket;
              Scanner reader = getReader(socket);
-             PrintWriter writer = getWriter(socket)) {
+             PrintWriter w = getWriter(socket)) {
+
+            this.writer = w;
+            connections.add(this);
 
             while (true) {
                 String message = reader.nextLine().strip();
-                System.out.printf("Got: %s%n", message);
+                System.out.printf("Got from %s: %s%n", name, message);
 
                 if (isQuitMsg(message)) {
-                    System.out.println("Bye bye");
+                    System.out.println(name + " попрощался");
                     break;
                 }
-
-                var keyword = message.split(" ")[0].toLowerCase();
-                var handler = commands.getOrDefault(keyword, msg -> msg);
-                var response = handler.apply(message);
-
-                sendResponse(response, writer);
+                var fullMessage = name + ": " + message;
+                broadcast(fullMessage, this);
             }
         } catch (NoSuchElementException ex) {
-            System.out.println("Клиент закрыл соединение!");
+            System.out.println(name + " закрыл соединение!");
         } catch (IOException e) {
             e.printStackTrace();
+        } finally {
+            connections.remove(this);
         }
 
-        System.out.printf("Клиент отключен: %s%n", socket);
+        System.out.printf("Клиент отключен: %s (%s)%n", name, socket);
+    }
+    private static void broadcast(String message, ClientConnection sender) {
+        for (var connection : connections) {
+            if (connection != sender) {
+                try {
+                    sendResponse(message, connection.writer);
+                } catch (IOException e) {
+                    System.out.println("Не удалось отправить сообщение " + connection.name);
+                }
+            }
+        }
     }
 
     private static Scanner getReader(Socket socket) throws IOException {
